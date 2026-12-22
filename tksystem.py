@@ -123,48 +123,65 @@ def windows(pid):
 
 
 class Guard:
-    """Sample only focus ownership and cursor motion; never store other window titles or positions."""
+    """Observe from the caller's input desktop, without storing application identities or coordinates."""
 
     def __init__(self):
-        self.first = getfg()
-        self.initial = xy()
         self.pid = None
-        self.fg = False
         self.moved = False
         self.switched = False
         self.ticks = 0
         self.stop = threading.Event()
+        self.ready = threading.Event()
         self.active = set()
         self.dpi = None
+        self.initial = None
+        self.same_desktop = True
         self.thread = threading.Thread(target=self.sample, daemon=True)
 
     def sample(self):
-        while not self.stop.is_set():
-            h = getfg()
-            here = pid_of(h)
-            self.active.add(here)
-            self.switched |= self.first != h
-            self.moved |= xy() != self.initial
-            self.ticks += 1
-            self.stop.wait(0.004)
+        from tkdesktop import current_name, input_name
+
+        try:
+            self.same_desktop = current_name() == input_name()
+            if not self.same_desktop:
+                return
+            first = getfg()
+            self.initial = xy()
+            while not self.stop.is_set():
+                h = getfg()
+                self.active.add(pid_of(h))
+                self.switched |= first != h
+                p = xy()
+                if self.initial is not None and p is not None:
+                    self.moved |= p != self.initial
+                self.ticks += 1
+                self.ready.set()
+                self.stop.wait(0.008)
+            self.same_desktop = current_name() == input_name()
+        except (OSError, RecordError):
+            self.same_desktop = False
+        finally:
+            self.ready.set()
 
     def __enter__(self):
         self.dpi = _setdpi(ct.c_void_p(-4))
         self.thread.start()
+        self.ready.wait(2)
         return self
 
     def __exit__(self, *unused):
         self.stop.set()
-        self.thread.join(1)
+        self.thread.join(2)
         if self.dpi:
             _setdpi(self.dpi)
 
     def summary(self):
         return dict(
             samples=self.ticks,
-            tksoft_observed_foreground=self.pid in self.active,
-            foreground_changed=self.switched,
-            mouse_moved=self.moved,
+            tksoft_observed_foreground=self.pid in self.active if self.ticks else None,
+            foreground_changed=self.switched if self.ticks else None,
+            mouse_moved=self.moved if self.initial is not None else None,
             observed_mouse=self.initial is not None,
+            verified_input_desktop=self.same_desktop and self.ticks > 0,
             sends_desktop_input=False,
         )

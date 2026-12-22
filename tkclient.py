@@ -42,7 +42,9 @@ async def run(options):
                 tools=[t.name for t in (await c.list_tools()).tools],
             )
         args = json.loads(options.arguments)
-        if options.file:
+        if options.file and options.tool == "tk_native_quality":
+            args["file"] = options.file
+        elif options.file:
             opened = await invoke(c, "tk_open", {"file": options.file})
             if options.tool == "tk_open":
                 return opened

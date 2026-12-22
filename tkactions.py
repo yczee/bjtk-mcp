@@ -152,13 +152,36 @@ SIMPLE_CLOSE = (
     + WIZARDS
     + ANALYSIS_WINDOWS
 )
+TRADITIONAL = {
+    "traditional_step": "阶跃响应",
+    "time_constant": "时间常数",
+    "pss": "PSS试验",
+    "load_rejection": "甩负荷",
+    "deexcitation": "灭磁试验",
+    "voltage_build": "零起升压",
+}
+
+
+def traditional_title(title, record):
+    if not isinstance(title, str) or " - " not in title:
+        return None
+    channel, _, kind = title.rpartition(" - ")
+    if kind in TRADITIONAL.values() and channel in [ch.name for ch in record.channels]:
+        return {"channel": channel, "kind": kind}
+
+
+NAMES["pq_tab"] = "电能质量与功率变化"
 
 
 def commands():
     from tkbridge import ACTIONS
+    from tkpq import COMMANDS
+    import tkforms
 
     return sorted(
         set(ACTIONS)
+        | tkforms.COMMANDS
+        | COMMANDS
         | set(NAMES)
         | set(ANALYSIS_MENUS)
         | {

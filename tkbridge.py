@@ -360,7 +360,9 @@ def analysis_summary(view):
     labels = f.get("labels", [])
     if name == "警告" and any(m.startswith(NOTICES) for m in labels):
         return dict(kind="tksoft_input_warning", title=name, reason=" / ".join(labels), rows=[])
-    if name not in ANALYSIS_WINDOWS:
+    if view.get("quality_form"):
+        return view["quality_form"]
+    if name not in ANALYSIS_WINDOWS and not view.get("traditional_form"):
         return None
     items = view.get("tables", [])
     warnings = [m for m in labels if "无法" in m or "没有发现" in m or "请用" in m]
@@ -381,6 +383,19 @@ def analysis_summary(view):
                 for r in t.get("rows", [])
                 if len(r) == 3 and r[2].strip() not in ("", "--", "---", "-")
             ]
+    import tkforms
+
+    tkforms.results(out)
+    if view.get("traditional_form"):
+        out.update(view["traditional_form"])
+        out["kind"] = "tksoft_traditional"
+        if any(
+            re.search(r"(?i)-2147483648|\b(?:nan|inf)\b|#(?:IND|INF)", field)
+            for t in items
+            for row in t.get("rows", [])
+            for field in row
+        ):
+            out.update(rows=[], invalid=True, reason="原厂表中存在无效数值，未作为分析结果")
     return out
 
 
@@ -394,7 +409,7 @@ class NativeJobs:
         self.repo = repo
 
     def start(self, ident, channel=None, red=None, green=None, yellow=None, goal="bmp", *, background=True):
-        _require(background is True, "仅支持程序回放")
+        _require(background, "仅支持临时回放桌面")
         r = self.repo.record(ident)
         _require(goal in ("bmp", "txt", "mat", "csv", "xlsx", "observe"), "未知回放目标")
         _require(
@@ -441,10 +456,13 @@ class NativeJobs:
                 plan["calibration_notice"] = str(ex)
         write_json(folder, "job.json", plan)
         from tkprefs import before
+        from tksystem import Guard
 
         prefs = before(folder)
-        receipt = tkvendor.launch(replay, background=True)
-        receipt.update(prefs_sha256=prefs, next="等待程序核对回放标题与可用控件")
+        with Guard() as meter:
+            receipt = tkvendor.launch(replay, background=True)
+            meter.pid = receipt["pid"]
+        receipt.update(prefs_sha256=prefs, startup_observation=meter.summary())
         write_json(folder, "launch.json", receipt)
         return dict(
             job_id=job,
@@ -477,9 +495,17 @@ class NativeJobs:
             and simple(p.with_suffix(".tkcfg")),
             "回放副本或路径不符合预期",
         )
-        r = Recording(p)
+        from tkpq import FORMAT, QualityRecord
+
+        if plan.get("format") == FORMAT:
+            r = QualityRecord(p)
+            _require(r.members == plan["members"], "电能质量文件组已变化")
+            actual_id = r.id
+        else:
+            r = Recording(p)
+            actual_id = identity(r)
         _require(
-            identity(r) == plan["record_id"]
+            actual_id == plan["record_id"]
             and r.sha256 == plan["sha256"]
             and r.config_sha256 == plan["cfg_sha256"],
             "回放副本或设置已变化，需另起任务",
@@ -574,6 +600,7 @@ class NativeJobs:
     def readback(self, job, observation=None, channels=None):
         """Read one historical UI observation, never manufacture a pin or an exact sample."""
         folder, plan, launch, r = self.get(job)
+        _require(not plan.get("format"), "电能质量任务请从 tk_native_analysis 读取原厂表，不按普通采样点回算")
         events = list(self.events(folder, plan))
         _require(bool(events), "还未观察到回放窗口")
         k = len(events) if observation is None else observation
@@ -720,7 +747,7 @@ class NativeJobs:
                 table=table,
                 has_rows=bool(table["rows"]),
                 comparison=None,
-                note="原厂窗口原文和表格。仅把明确属于分析结果列的非空单元格计入 rows。未核实通道、试验条件和区间前，不可作为结论。",
+                note="保留原厂窗口原文与表格，rows 只列已识别的结果。未核实通道、试验条件和区间前，不可作为结论。",
             )
         table = view["analysis"]
         if table.get("kind") == "tksoft_period_extrema":
@@ -826,11 +853,18 @@ class NativeJobs:
         last = events[-1] if events else None
         view = last["snapshot"] if last else {}
         comparison = self.compare(plan, r, view)
+        running = launch["pid"] in tkvendor.running()
+        released = None
+        if not running and launch.get("desktop_name"):
+            from tkdesktop import released as gone
+
+            released = gone(launch["desktop_name"])
         return dict(
             job_id=job,
             goal=plan["goal"],
             pid=launch["pid"],
-            running=launch["pid"] in tkvendor.running(),
+            running=running,
+            desktop_released=released,
             window_confirmed=bool(events),
             observation_count=len(events),
             last_event=last,
@@ -843,6 +877,7 @@ class NativeJobs:
 
     def collect(self, job, filename, *, publish=True):
         folder, plan, launch, r = self.get(job)
+        _require(not plan.get("format"), "电能质量任务只返回原厂表格")
         candidates = [f for f in self.files(folder) if f.name == filename]
         _require(len(candidates) == 1, "请先调用 tk_native_status 选择生成的文件")
         f = candidates[0]

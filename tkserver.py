@@ -13,7 +13,7 @@ if (HERE / "vendor").is_dir():
     site.addsitedir(str(HERE / "vendor"))
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-from pydantic import StrictStr, StrictInt, StrictFloat
+from pydantic import StrictStr, StrictInt, StrictFloat, StrictBool
 from tkstore import Repository, read_json
 from tkbridge import NativeJobs, ACTIONS, NAMED_MENU, BASE_ACTIONS, EXTENSIONS
 import tkbackground
@@ -31,12 +31,12 @@ OPEN = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=
 
 def create(repo):
     mcp = FastMCP(
-        "北京同控 · 本机回放与分析",
+        "DSH · 北京同控本机回放与分析",
         log_level="WARNING",
         instructions=(
-            "先 tk_list、tk_open，用 record_id 操作经核对的副本。数字时间为从录波起点算的秒，"
-            "也可传现场日期时间，毫秒精确。样本 10 ms，区间左闭右开。tk_cursors 读取样点。"
-            "tk_native_run 用代码启动本机同控、设标读值导图并正常退出。逐步控制用 tk_native_begin/step/observe/close。"
+            "先 tk_list。按 open_with 分流，电能质量组交给 tk_native_quality，其余经 tk_open 取 record_id。数字时间为从起点算的秒，"
+            "也可传现场日期时间，毫秒精确。长期监测采样 10 ms，区间左闭右开。tk_cursors 读取样点。"
+            "tk_native_run 用代码在非输入桌面启动本机同控、设标读值导图并正常退出。逐步控制用 tk_native_begin/step/observe/close。"
             "回查原厂记录用 tk_native_history/readback/audit。表格须查 data_check，操作请求不等于完成。区分窗口截图、原厂图与样点，只处理离线文件。"
         ),
     )
@@ -60,11 +60,16 @@ def create(repo):
             output=str(repo.output),
             tksoft=str(tkvendor.PROGRAM),
             installation=installation,
-            layouts=["TK2 v3 单文件长期监测 20 通道", "TK2 v3 单文件长期监测 25 通道"],
+            layouts=[
+                "TK2 v3 单文件长期监测 20 通道",
+                "TK2 v3 单文件长期监测 25 通道",
+                "TK2 v12 电能质量 16 通道六文件组",
+            ],
             step_ms=10,
+            quality_frame_ms=200,
             data="样点、双或三游标、范围、统计、越限、CSV、TXT、MAT v4、XLSX、COMTRADE 2013 FLOAT32",
-            native="tk_native_run 整套原厂流程或 tk_native_begin + step + close。Windows 交互会话，原厂进程按北京时间回放。",
-            desktop="仅控制本次由代码启动的回放。",
+            native="tk_native_run 整套原厂流程或 tk_native_begin + step + close。tk_native_reactive 做红黄区间提取，tk_native_quality 用于质量组。Windows 交互会话，原厂进程按北京时间回放。",
+            desktop="仅本机同一登录会话下临时 Win32 非输入桌面，创建失败即停止。",
             native_actions=list(ACTIONS),
             base_actions=list(BASE_ACTIONS),
             desktop_extensions=list(EXTENSIONS),
@@ -84,7 +89,7 @@ def create(repo):
                 "tk_export",
                 "tk_plot",
             ],
-            foreground_input="代码驱动只定向操作自建回放，不发全局键鼠。启动和弹窗可能短暂切换焦点。文件计算不启动同控。",
+            foreground_input="代码驱动只定向操作自建回放，不发全局键鼠。不切换输入桌面，回放报告记录实际采样。单独解析不启动同控。",
             unsupported=[
                 "无头调用厂商内部方法",
                 "从任意窗口接管",
@@ -354,8 +359,14 @@ def create(repo):
         """列出可由代码发给本次回放的操作名、菜单和参数。可见菜单因模式而异。"""
         from tkactions import commands, NAMES, ANALYSIS_MENUS
         from tkprogram import OUTPUTS
+        import tkpq
 
         return dict(
+            quality=dict(
+                info="六文件组校验",
+                svg_harmonics="SVG 注入谐波电流检测",
+                **{k: v[2] for k, v in tkpq.WINDOWS.items()},
+            ),
             operations=commands(),
             count=len(commands()),
             toolbar=NAMES,
@@ -365,10 +376,37 @@ def create(repo):
                 "channel": "通道原名或从 1 开始的编号",
                 "x": "绘图区客户坐标，物理像素。垂直拖动时是 Y 起点",
                 "to": "缩放或拖动终点",
-                "option": "range_duration 用毫秒整数字符串，range_start 用 YYYY/MM/DD HH:MM:SS，range_cursors 用 RG/RY/YG，custom_select 用行号 1 到 4，storage_tolerance 用 1%PN 到 10%PN",
+                "option": "range_duration 用毫秒整数字符串，range_start 用 YYYY/MM/DD HH:MM:SS，range_cursors 用 RG/RY/YG，custom_select 用行号 1 到 4，storage_tolerance 用 1%PN 到 10%PN。storage_measured / storage_reactive_measured 用 channel 指定有功 / 无功。pq_svg_period 的 option 为原厂起始时刻",
             },
             caution="菜单名代表代码入口。控件和结果依录波模式而定，注意 unavailable、table、data_check。",
         )
+
+    @mcp.tool(annotations=CREATE)
+    def tk_native_quality(
+        file: StrictStr,
+        analysis: StrictStr = "info",
+        channel: Channel | None = None,
+        period: StrictStr | None = None,
+        x: StrictInt | None = None,
+        component: Literal["voltage", "current", "voltage_inter", "current_inter"] | None = None,
+        power_bin: StrictInt | None = None,
+        sequence: StrictInt | None = None,
+        start: StrictStr | None = None,
+        end: StrictStr | None = None,
+    ) -> dict[str, Any]:
+        """第 12 版电能质量六文件组。info 只查结构。原厂项目列表见 tk_native_commands 的 quality。svg_harmonics 指定 Mvar 通道，可传原厂区间起点 YYYY/MM/DD HH:MM:SS，省略取首个有数据的区间。pq_voltage_deviation 须指定 kV 通道。pq_harmonics、pq_unbalance 可传横坐标像素 x。谐波表可选 component，_inter 为间谐波。pq_harmonic_power_bins 须指定 power_bin，0 为背景，1 至 10 为递增的 10% 档，sequence 从 1 开始。先查 pq_power_series。pq_harmonic_statistics 可给同日 start、end，格式 YYYY/MM/DD HH:MM:SS，按原厂 3 秒周期重算。以 values_present、table.partial 和原表为准。"""
+        import tkpq
+
+        return tkpq.run(repo, file, analysis, channel, period, x, component, power_bin, sequence, start, end)
+
+    @mcp.tool(annotations=CREATE)
+    def tk_native_reactive(
+        record_id: StrictStr, active: Channel, reactive: Channel, red: Time, yellow: Time, green: Time
+    ) -> dict[str, Any]:
+        """同控 2018 储能无功调节。用配对的 MW 和 Mvar 通道，设置红 < 黄 < 绿，原厂按红黄范围提取并返回实测表。区间不足可能为空，检查 values_present。"""
+        import tkprogram
+
+        return tkprogram.reactive_extraction(repo, record_id, active, reactive, red, yellow, green)
 
     @mcp.tool(annotations=CREATE)
     def tk_native_run(
@@ -379,9 +417,9 @@ def create(repo):
         yellow: Time | None = None,
         outputs: list[StrictStr] | None = None,
         interval: Literal["full", "cursors", "window"] = "full",
-        keep_open: bool = False,
+        keep_open: StrictBool = False,
     ) -> dict[str, Any]:
-        """一次代码调用，打开原厂 TKSoft、选通道、可选双或三游标、回读、导出或分析并正常退出。outputs 可用 bmp、bmp_bw、custom、custom_bw、txt、csv、xlsx、extrema、time_extrema、observe。表格的 interval 可选全段、双游标或窗口。无系统键鼠输入，启动和弹窗仍可能短暂抢焦点。仅当前校准布局。返回 ready 仅代表流程结束，逐项核对 data_check 和 target_check_at_save。"""
+        """一次代码调用，打开原厂 TKSoft、选通道、可选双或三游标、回读、导出或分析并正常退出。outputs 可用 bmp、bmp_bw、custom、custom_bw、txt、csv、xlsx、extrema、time_extrema、traditional_step、observe。表格的 interval 可选全段、双游标或窗口。traditional_step 须先红后绿双游标。非输入桌面，不发全局键鼠。仅当前校准布局。返回 ready 仅代表流程结束，逐项核对 data_check 和 target_check_at_save。"""
         import tkprogram
 
         return tkprogram.run(repo, record_id, channel, red, green, yellow, outputs, interval, keep_open)
@@ -425,11 +463,13 @@ def create(repo):
         )
 
     @mcp.tool(annotations=CREATE)
-    def tk_native_close(job_id: StrictStr, observation: StrictInt) -> dict[str, Any]:
-        """校验最新活动回放和观察号。在没有待处理弹窗时，正常关闭程序自己打开的窗口，核对回放文件。"""
+    def tk_native_close(
+        job_id: StrictStr, observation: StrictInt, cancel_known: StrictBool = False
+    ) -> dict[str, Any]:
+        """校验最新活动回放和观察号。正常关闭本任务并核对文件。cancel_known 为真时先取消本任务已知的分析和保存窗口，遇到未知内容即停。"""
         import tkprogram
 
-        return tkprogram.interact(repo, job_id, "close", observation)
+        return tkprogram.interact(repo, job_id, "close", observation, cancel_known=cancel_known)
 
     @mcp.resource("tksoft://guide")
     def guide() -> str:

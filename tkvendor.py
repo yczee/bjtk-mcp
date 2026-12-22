@@ -93,7 +93,7 @@ def check_installation():
 
 def launch(r: Recording, *, background=True):
     if background is not True or r.record_name.startswith("SYNTHETIC_ONLY_"):
-        raise RecordError("只能将可信的实际录波交给已绑定的回放程序")
+        raise RecordError("仅对可信的实际录波启用已绑定的后台回放程序")
     check_installation()
     if r.file.stem != r.record_name or not re.fullmatch(r"[\w\- （）()]+", r.record_name):
         raise RecordError("原厂程序需要保留记录内部原名，请使用原名的配对副本")
@@ -108,50 +108,48 @@ def launch(r: Recording, *, background=True):
             or hashlib.file_digest(cfg, "sha256").hexdigest() != r.config_sha256
         ):
             raise RecordError("录波副本已变化，请重新打开")
-    si = subprocess.STARTUPINFO()
-    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    si.wShowWindow = 7  # SW_SHOWMINNOACTIVE
-    p = subprocess.Popen(
-        [str(PROGRAM), str(r.file)],
-        cwd=PROGRAM.parent,
-        startupinfo=si,
-        env={**os.environ, "TZ": "CST-8"},
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        close_fds=True,
-    )
+    from tkdesktop import ReplayProcess, OfflineWindow, verify
     from tksystem import identity_of, windows
-    from tkdock import Dock
+    import time
 
-    started = identity_of(p.pid)
-    with Dock(p.pid, started) as dock:
-        import time
-
-        stop = time.monotonic() + 16
-        while p.poll() is None and time.monotonic() < stop:
-            if any(
-                w["enabled"]
-                and w["visible"]
-                and w["title"].startswith("TK系列便携式电量记录分析仪")
-                and w["title"].replace("\\", "/").endswith(" - " + r.file.as_posix())
-                for w in windows(p.pid)
-            ):
-                time.sleep(0.32)
-                break
-            time.sleep(0.04)
-    extra = dict(mode="background", started=started, clock="CST-8", startup=dock.summary())
-    code = p.poll()
-    if code is not None:
-        raise RecordError(f"进程已提前退出（{code}），无法确认文件已打开")
-    return dict(
-        source="tksoft_file_argument",
-        pid=p.pid,
-        file=str(r.file),
-        **extra,
-        exe=str(PROGRAM),
-        sha256=r.sha256,
-        status="process_started",
-        window_confirmed=False,
-        next="等待回放控制器核对窗口标题与曲线",
-    )
+    p = ReplayProcess(r)
+    try:
+        started = identity_of(p.pid)
+        visible = False
+        with OfflineWindow(p.pid, started) as desktop:
+            stop = time.monotonic() + 20
+            while p.poll() is None and time.monotonic() < stop:
+                matches = [
+                    w
+                    for w in windows(p.pid)
+                    if w["enabled"]
+                    and w["visible"]
+                    and w["title"].startswith("TK系列便携式电量记录分析仪")
+                    and w["title"].replace("\\", "/").endswith(" - " + r.file.as_posix())
+                ]
+                if len(matches) == 1:
+                    verify(matches[0]["hwnd"])
+                    visible = True
+                    time.sleep(0.32)
+                    break
+                time.sleep(0.05)
+        code = p.poll()
+        if code is not None:
+            raise RecordError(f"进程已提前退出（{code}），无法确认文件已打开")
+        return dict(
+            source="tksoft_file_argument",
+            pid=p.pid,
+            file=str(r.file),
+            desktop_name=verify(),
+            mode="background",
+            started=started,
+            clock="CST-8",
+            startup=desktop.summary(),
+            exe=str(PROGRAM),
+            sha256=r.sha256,
+            status="process_started",
+            window_confirmed=visible,
+            next="等待程序核对回放标题与可用控件",
+        )
+    finally:
+        p.release()

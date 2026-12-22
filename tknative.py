@@ -50,6 +50,15 @@ class Native:
         if current[0]["client"] != self.main["client"]:
             self.nodes = read_nodes(self.main["hwnd"], self.pid, self.started)
         self.main = current[0]
+
+        def overlay(w):
+            return (
+                self.meta.get("desktop_name")
+                and w["klass"] in ("UAC_InputIndicatorOverlayWnd", "UAC Input Indicator")
+                and not w["title"]
+                and 0 < w["client"][2] == w["client"][3] <= 128
+            )
+
         self.other = [
             w
             for w in ws
@@ -57,6 +66,7 @@ class Native:
             and w["visible"]
             and w["client"][2] > 5
             and w["klass"] not in ("IME", "MSCTFIME UI", "SysShadow", "tooltips_class32")
+            and not overlay(w)
         ]
         _require(len(self.nodes) > 5, "本机同控没有提供可用的控件树")
         return self
@@ -180,12 +190,20 @@ class Native:
             self._click(w, x, y, op == "show_cursor")
         return x, to
 
+    def known_analysis(self, title):
+        from tkactions import traditional_title
+        import tkpq
+
+        return (
+            title in ANALYSIS_WINDOWS or bool(traditional_title(title, self.r)) or tkpq.known(title, self.r)
+        )
+
     def close_dialog(self):
         z = [
             w
             for w in self.other
-            if w["title"]
-            in ("时间段极值分析", "曲线分析", "离线分析", "极值分析", "充放电时间测试") + ANALYSIS_WINDOWS
+            if w["title"] in ("时间段极值分析", "曲线分析", "离线分析", "极值分析", "充放电时间测试")
+            or self.known_analysis(w["title"])
         ]
         _require(len(z) == 1 and len(self.other) == 1, "没有单一可关闭的分析窗口")
         self._ensure(z[0])
@@ -268,6 +286,8 @@ class Native:
             ok = ok or (title == "警告" and len(labels) == 1 and labels[0].startswith(NOTICES))
             _require(ok, "未识别的提示，保留任务")
             return self.dismiss([title])
+        if len(active) == 1 and self.known_analysis(active[0]["title"]):
+            return self.close_dialog()
         return self.dismiss(SIMPLE_CLOSE)
 
     def close_wizard(self):
@@ -383,9 +403,7 @@ class Native:
             for v in read_nodes(w["hwnd"], self.pid, self.started)
             if v[0].count(".") == 1 and v[1] == 12 and v[7] and not v[2] & 0x8001
         ]
-        if len(self.other) == 1 and caption.startswith("GB_T "):
-            self.click_item(w, node)
-            return
+        submenu = len(self.other) == 1 and caption.startswith("GB_T ")
         index = next((i for i, v in enumerate(menu) if v[2] & 4), -1)
         steps = ([v[7] for v in menu].index(caption) - index) % len(menu)
         if index == -1 and steps == 0:
@@ -399,7 +417,7 @@ class Native:
             if v[1] == 12 and v[2] & 4 and v[0].count(".") == 1
         ]
         _require([v[7] for v in selected] == [caption], "菜单焦点不符")
-        self.key(w, 0x0D)
+        self.key(w, 0x27 if submenu else 0x0D)
 
     def combo(self, titles, slot, value):
         w, items = self.dialog(titles, 0)
@@ -522,6 +540,23 @@ class Native:
             _require(channel is not None, "请指定通道")
             return self.r.select([channel])[0].number
 
+        import tkpq
+
+        if op in tkpq.COMMANDS:
+            return tkpq.execute(self, op, a, previous)
+        if op in ("pss", "time_constant", "load_rejection", "voltage_build", "deexcitation") and (
+            previous.get("pins") or any(k.get("ms") for k in previous.get("intervals", {}).values())
+        ):
+            return dict(
+                unavailable="带游标的长期监测样本上曾发生异常退出或无效值，本版仅开放无游标表单，未提交计算"
+            )
+        import tkforms
+
+        if op in tkforms.COMMANDS:
+            return tkforms.execute(self, op, a, previous)
+        if op in tkforms.TYPES and channel is not None:
+            self.choose(number())
+            return dict(method="select_channel_and_verify_display_type", channel=channel)
         if op in NAMES:
             self.button(op)
         elif op in ANALYSIS_MENUS:
@@ -595,24 +630,6 @@ class Native:
             self.feature_ok()
         elif op in ("auto_x", "auto_y"):
             self.combo(["自动抽取特征数据参数设置"], int(op == "auto_y"), self.r.channels[number() - 1].name)
-        elif op in ("storage_reference", "storage_pulse", "storage_measured", "storage_tolerance"):
-            slot = ["storage_reference", "storage_pulse", "storage_measured", "storage_tolerance"].index(op)
-            titles = ("充放电时间测试", "充电状态有功功率控制测试", "放电状态有功功率控制测试")
-            want = option if slot == 3 else self.r.channels[number() - 1].name
-            if slot < 2:
-                w, items = self.dialog(titles, 0)
-                self.press_dialog(w["title"], ["设定功率通道", "设定功率脉冲通道"][slot])
-                time.sleep(0.16)
-            w, items = self.dialog(titles, 0)
-            controls = [c for c in items if c[1] == 46 and c[5] > 0 and not c[2] & 0x8000]
-            _require(len(controls) == 4, "储能参数数量与预期不符")
-            c = controls[slot]
-            options = [v[7] for v in items if v[0].startswith(c[0] + ".") and v[1] == 34]
-            if c[2] & 1 or want not in options:
-                return dict(
-                    unavailable="同控未提供所选信号或参数，保留空表，不用其他通道代替", offered=options
-                )
-            self.combo(titles, slot, want)
         elif op in ("storage_per_unit", "storage_actual"):
             w, items = self.dialog(
                 ("充放电时间测试", "充电状态有功功率控制测试", "放电状态有功功率控制测试"), 0

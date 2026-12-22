@@ -134,7 +134,16 @@ class Repository:
                     cfg = p.with_suffix(".tkcfg")
                     key = p.relative_to(root).as_posix()
                     if len(key) <= 220 and key.isprintable():
-                        entries.append(dict(file=key, size=p.stat().st_size, paired=simple(cfg)))
+                        with p.open("rb") as f:
+                            quality = f.read(8) == b"\x0c\0\0\0\x04\x01\0\0"
+                        entries.append(
+                            dict(
+                                file=key,
+                                size=p.stat().st_size,
+                                paired=simple(cfg),
+                                open_with="tk_native_quality" if quality else "tk_open",
+                            )
+                        )
                         _require(len(entries) <= MAX_CATALOG, "文件超过 512 份，请缩减工作集中录波数量")
                 elif folder == root and simple(p, folder=True):
                     visit(p)

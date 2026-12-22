@@ -65,7 +65,7 @@ def fields(items):
     return {k: v for k, v in out.items() if v}
 
 
-def tables(items):
+def tables(items, limit=280):
     out = []
     for v in items:
         if v[1] != 24 or v[2] & 0x8000:
@@ -83,7 +83,7 @@ def tables(items):
             dict(
                 columns=heads,
                 rows=rows[:64],
-                partial=bool(len(cells) % width or len(rows) > 64 or len(children) >= 280),
+                partial=bool(len(cells) % width or len(rows) > 64 or len(children) >= limit),
             )
         )
     return out
@@ -93,8 +93,8 @@ def named_rows(t):
     return [dict(zip(t["columns"], row)) for row in t["rows"]]
 
 
-def table_info(result, items, name):
-    data = tables(items)
+def table_info(result, items, name, limit=280):
+    data = tables(items, limit)
     if data:
         result["tables"] = data
     if not data:
@@ -249,13 +249,23 @@ def observe(d, op, prior=None):
         if not w["klass"].startswith("Qt5QWindow"):
             result["dialog"] = "未识别窗口"
             continue
-        items = read_nodes(w["hwnd"], d.pid, d.started)
+        import tkpq
+        from tkactions import traditional_title
+
+        pq = isinstance(d.r, tkpq.QualityRecord) and (tkpq.known(name, d.r) or name == tkpq.SVG)
+        limit = 900 if pq else 280
+        items = read_nodes(w["hwnd"], d.pid, d.started, table_limit=limit)
         f = fields(items)
         if w["klass"].startswith("Qt5QWindowPopup"):
             menus.append(f.get("menu") or [v[7] for v in items if v[1] == 34][:64])
         else:
             result.update(dialog=name, fields=f)
-            table_info(result, items, name)
+            table_info(result, items, name, limit)
+            traditional = traditional_title(name, d.r)
+            if traditional:
+                result["traditional_form"] = traditional
+            if pq:
+                result["quality_form"] = tkpq.summary(result, items)
             for table in result.get("tables", []):
                 if table["columns"] == ["文件", "进度", "打开"] and len(table["rows"]) == 1:
                     p = Path(table["rows"][0][0])

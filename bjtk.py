@@ -18,6 +18,28 @@ def files(settings=None):
     return [row["file"] for row in repository(settings).catalog() if row["paired"]]
 
 
+def quality(
+    file,
+    analysis="info",
+    *,
+    channel=None,
+    period=None,
+    x=None,
+    component=None,
+    power_bin=None,
+    sequence=None,
+    start=None,
+    end=None,
+    settings=None,
+):
+    """Return v12 information or an installed application's power-quality table."""
+    import tkpq
+
+    return tkpq.run(
+        repository(settings), file, analysis, channel, period, x, component, power_bin, sequence, start, end
+    )
+
+
 class Replay:
     def __init__(self, file, settings=None):
         self.repo = repository(settings)
@@ -72,6 +94,10 @@ class Replay:
         """Open TKSoft, verify the selected channel and cursors, export and close."""
         return tkprogram.run(self.repo, self.id, channel, red, green, yellow, outputs, interval)
 
+    def reactive_extraction(self, active, reactive, red, yellow, green):
+        """TKSoft 2018 reactive test. The vendor uses the red-yellow interval."""
+        return tkprogram.reactive_extraction(self.repo, self.id, active, reactive, red, yellow, green)
+
     def controls(self, channel=None):
         return Controls(self, channel)
 
@@ -117,8 +143,7 @@ class Controls:
         return tkprogram.NativeJobs(self.replay.repo).collect(self.job, filename)
 
     def __exit__(self, *args):
-        with tkprogram.exclusive(self.replay.repo), tkprogram.Controller(self.replay.repo, self.job) as c:
-            self.finish = c.cleanup()
+        self.finish = tkprogram.cleanup(self.replay.repo, self.job)
         if not self.finish.get("closed") and not args[0]:
             raise RuntimeError("对话框未关闭，保留回放任务 " + self.job)
 

@@ -11,13 +11,14 @@ async def run(parent):
     async with session(setup(parent)) as (client, init):
         tools = {t.name for t in (await client.list_tools()).tools}
         assert {"tk_list", "tk_open", "tk_cursors", "tk_native_run", "tk_native_step", "tk_export"} <= tools
+        assert len(tools) == 31 and {"tk_native_quality", "tk_native_reactive"} <= tools
         resources = (await client.list_resources()).resources
         assert len(resources) == 2
         for item in resources:
             assert len((await client.read_resource(item.uri)).contents[0].text) > 200
         caps = await invoke(client, "tk_native_commands", {})
-        assert caps["count"] == len(set(caps["operations"])) >= 68
-        assert (await invoke(client, "tk_capabilities", {}))["version"] == "2.0.1"
+        assert caps["count"] == len(set(caps["operations"])) == 172
+        assert (await invoke(client, "tk_capabilities", {}))["version"] == "2.1.0"
         assert "tk_native_action" not in tools and "tk_native_start" not in tools
         cat = await invoke(client, "tk_list", {})
         for item in cat["files"]:

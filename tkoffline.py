@@ -17,7 +17,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Iterator, Sequence
 
-VERSION = "2.0.1"
+VERSION = "2.1.0"
 HEADER = 288
 STRIDE = 232
 # Only accept layouts exercised against locally paired files.

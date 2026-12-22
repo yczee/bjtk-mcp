@@ -1,4 +1,74 @@
-# 操作手册
+# DSH 北京同控 MCP 操作手册
+
+[开始使用](README.md) · [逐项实测](COVERAGE.md) · [免责声明](DISCLAIMER.md)
+
+## 回放与数据分流
+
+`tk_list` 的 `open_with` 提示使用哪个入口。保留配套文件的原名和相对位置。试验数据、设置、回执和结果仅用于本地复核。请先备份并核对联机功能已关闭。
+
+### 普通录波
+
+`tk_open` 返回会话内有效的 `record_id`。数字时间表示相对记录起点的秒数，现场日期时间可写成 `2001/01/02 08:00:00.120`。从文件读取精确点值使用 `tk_cursors`。调用 `tk_native_run` 时传入一个通道、可选的红绿或红黄绿时刻，并选择 `outputs`。
+
+| 输出 | 核对事项 |
+|---|---|
+| `bmp`、`bmp_bw` | 使用原厂图形保存命令。检查保存时游标、导出来源与文件格式 |
+| `custom`、`custom_bw` | 使用个性图形功能。当前保持原始时间，图像时长至少一秒。个性图排版与常规图不同 |
+| `txt`、`csv`、`xlsx` | 可选 `interval="full"`、`"cursors"` 或 `"window"`。按游标导出要求先红后绿且不设置黄游标 |
+| `extrema`、`time_extrema` | 读取原厂极值、时间段极值表。比较条件符合时才附带原始样点对照 |
+| `traditional_step` | 需要匹配的阶跃试验与先红后绿的双游标，核对窗口名、通道和分析时长。空值、异常值单独处理 |
+| `observe` | 只观察。默认随后正常关闭 |
+
+`ready` 只表示操作流程结束。文件还要看 `file_checks_passed` 与 `file_warnings`，每项细看 `verification`、`data_check`、`target_check_at_save`。看到失败信息请保留原件并按样点重新核对。`finish` 内的 `closed`、`exit_code`、`inspected`、`settings`、`desktop_released` 分别记录正常关闭、退出码、回放副本、偏好与桌面释放情况。系统可能延后释放窗口对象，可用 `tk_native_status` 再查。`review_changed_settings` 提示需要人工核对，程序不会覆盖无法识别的配置变动。
+
+### 2018 储能无功调节
+
+使用 `tk_native_reactive(record_id, active, reactive, red, yellow, green)`。传入同一测点对应的实测有功和无功通道，单位分别为 MW 与 Mvar。原厂使用红黄区间做提取，要求红 < 黄 < 绿。`values_present` 为真时读取 `reactive_extraction.table.rows`，窗口内返回的日期时间和显示精度按原样保留。短区间、缺参数和不匹配的工况可能只有表头。
+
+```python
+import bjtk
+rec = bjtk.Replay("示例.tk2")
+print(rec.info["channels"])
+# 确认通道物理意义、单位和试验区间后再调用
+result = rec.reactive_extraction(active="P", reactive="Q", red=10, yellow=90, green=95)
+print(result.get("values_present"), result.get("reactive_extraction"))
+```
+
+逐步调用时可在相应表单使用 `storage_measured`、`storage_reactive_measured` 传入 `channel`，再在 2018 无功表用 `storage18_extract`。其余储能项目的实测功率、无功和设定值各有不同作用。设定通道未列出时不自动替代，不能从普通电压、电流推定脉冲信号。
+
+### 电能质量文件组
+
+完整保留 `.tk2`、`.tkcfg`、`.tk10`、`.tkh`、`.tks`、`.tkl`。名称可能不同，须与配置中的文件清单对应。用 `tk_native_quality(file, analysis, ...)` 直接传 `tk_list` 返回的相对路径。`info` 不启动同控，其他分析单次打开、读取、关闭。
+
+| analysis | 用途与参数 |
+|---|---|
+| `info` | 文件组身份、主帧数、时间跨度和通道。质量组编号用于区分记录，不替代普通 `tk_open` |
+| `pq_harmonics`、`pq_unbalance` | 光标处谐波或不平衡度。可给原厂客户区内横坐标 `x`，以 `displayed_time` 核对实际显示时刻 |
+| `pq_harmonic_statistics` | 全时域谐波统计。可成对给同日的 `start` 和 `end`，精确到秒，间隔至少 3 秒，原厂按 3 秒周期重算。未提供时间时保留原厂现成统计，部分列可能为空 |
+| `pq_power_series` | 查看原厂各功率区间的 10 分钟序列数 |
+| `pq_harmonic_power_bins` | 根据上一步指定 `power_bin` 与 `sequence`。0 为背景，1 为 0 至 10% 档，2 为 10 至 20% 档，依次到 10 为大于 90% 档。序列号从 1 开始。检查 `table.selection`，未找到序列就停止 |
+| `pq_power_changes`、`pq_unbalance_statistics`、`pq_flicker` | 分别读取功率变化量、不平衡度全时域统计、原厂各相闪变表 |
+| `pq_frequency_deviation`、`pq_voltage_fluctuation` | 频率偏差选用原厂 0.2 秒周期，电压波动量使用原厂统计计算 |
+| `pq_voltage_deviation` | 指定单一 kV 通道。核对通道勾选、相名、额定值、单位，按 0.2 秒周期统计正负偏差、绝对值之和、超限率、95% 大值和平均值。默认限值与占位符不计入结果 |
+| `svg_harmonics` | 对明确指定的 Mvar 通道扫描无功区间。可给原厂起始时刻 `period`，省略取首个有数据的区间。原厂表中的限值、电流幅值和含有率分列 |
+
+三个谐波项目可选 `component` 为 `voltage`、`current`、`voltage_inter`、`current_inter`。后两项分别是电压和电流的间谐波。数据区、表头与分组可能各在一张原厂子表中，查 `table.tables` 保留顺序。`table.rows` 只收计入读数的行。应用会限制返回行数，`table.partial` 为真时不得按全表处理。不能把闪变的空白列补成零。
+
+```python
+import bjtk
+file = "质量组/示例.tk2"
+print(bjtk.quality(file))
+print(bjtk.quality(file, "pq_power_series"))
+# 以下示例要求录波中确实存在相应的功率档、序列和时刻
+tab = bjtk.quality(file, "pq_harmonic_power_bins", power_bin=4, sequence=1, component="current")
+print(tab.get("values_present"), tab.get("table", {}).get("selection"))
+interval = bjtk.quality(file, "pq_harmonic_statistics", start="2001/01/02 08:05:00", end="2001/01/02 08:15:00")
+print(interval.get("recalculated"), interval.get("error"))
+```
+
+## 多客户端与退出
+
+始终使用同一套配置和任务目录。保留现有同控实例。一次回放结束前，其他客户端可以进行文件计算，第二次原厂启动会停止。分步调用保留当前 stdio 会话，逐次检查返回的观察号和弹窗。若只需一组结果，建议优先使用单次调用。关闭前确认是否有未提交的操作。`tk_native_close` 默认只在无待处理弹窗时退出，`cancel_known=true` 允许取消本次回放已知窗口。遇到未识别的弹窗请停止并记录任务号，不能把未经核实的提示当作成功关闭。
 
 ## 选择调用方式
 
