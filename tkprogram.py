@@ -390,10 +390,9 @@ class Controller:
                 break
         self.calibration = attempt
         _require(ok, "同控实际时刻与目标不同，未继续导出")
-        _require(
-            view["pins"].get("red") and abs(view.get("red_green_display_ms") or 0) > 0,
-            "红绿游标没有形成有效区间",
-        )
+        from tkview import visible_gap
+
+        _require(visible_gap(view), "红绿游标没有形成有效区间")
         if yellow is not None:
             _require(
                 view["pins"].get("yellow")

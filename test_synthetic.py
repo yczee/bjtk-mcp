@@ -65,7 +65,31 @@ def rejected(fn):
     raise AssertionError("Unsafe or ambiguous input accepted")
 
 
+def interval_precision():
+    from tkview import interval, precise_ms
+    from tkbridge import display_candidates
+
+    signal = dict(name="Signal01", unit="A", number=1, value=2.125)
+    pair = display_candidates(signal, ["Signal01 2.30/2.125A"])
+    assert [i["within_display_rounding"] for i in pair] == [False, True]
+    assert len(display_candidates(signal, ["Signal01 2.125A"])) == 1
+    assert display_candidates(signal, ["Signal01 2.125V"]) == []
+    assert display_candidates(signal, ["Signal01 2.125A", "Signal01 2.125A"]) == []
+    for text, shown, resolution, precise in (
+        ("10.000ms", 10, 0.001, 10),
+        ("1.250s", 1250, 1, 1250),
+        ("1.2s", 1200, 100, None),
+        ("02m:13s", 133000, 1000, None),
+        ("1h:00m:00s", 3600000, 1000, None),
+        ("", None, None, None),
+    ):
+        value, step = interval(text)
+        assert value == shown and step == resolution
+        assert precise_ms(dict(ms=value, resolution_ms=step)) == precise
+
+
 def main():
+    interval_precision()
     p = argparse.ArgumentParser(description="Use an existing, private work directory outside the code tree.")
     p.add_argument("--work", required=True, type=Path)
     settings = setup(p.parse_args().work.absolute())
@@ -101,7 +125,19 @@ def main():
             assert out["source"] == "tk2_independent" and out["rows"] == 128
             for item in out.get("files", [out]):
                 assert sha256(Path(item["path"]).read_bytes()).hexdigest() == item["sha256"]
-    print(json.dumps(dict(layouts=[20, 25], rows=128, exports=10, rejected=8, native=False)))
+    print(
+        json.dumps(
+            dict(
+                layouts=[20, 25],
+                rows=128,
+                exports=10,
+                rejected=8,
+                interval_checks=6,
+                display_checks=4,
+                native=False,
+            )
+        )
+    )
 
 
 if __name__ == "__main__":

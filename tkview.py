@@ -20,6 +20,29 @@ def interval(label):
     return None, None
 
 
+def precise_ms(mark):
+    """Use a numeric display comparison only if the label resolves individual milliseconds."""
+    step = mark.get("resolution_ms")
+    if type(step) in (int, float) and 0 < step <= 1:
+        return mark.get("ms")
+    return None
+
+
+def visible_gap(view):
+    """A coarse interval may confirm two distinct pins without proving a millisecond delta."""
+    interval = view.get("intervals", {}).get("R-G", {})
+    red = view.get("pins", {}).get("red", {}).get("elapsed_ms")
+    green = view.get("elapsed_ms")
+    shown = interval.get("ms", view.get("red_green_display_ms"))
+    return (
+        type(red) is int
+        and type(green) is int
+        and red != green
+        and type(shown) in (int, float)
+        and abs(shown) > 0
+    )
+
+
 def fields(items):
     """Small, typed summary for a single Qt dialog. No unrelated windows or file lists."""
     clean = [v for v in items if not v[2] & 0x8000 and v[5] > 0]
@@ -190,7 +213,7 @@ def main_view(d, op, prior=None):
         time=stamp,
         elapsed_ms=rel,
         cursors=clock,
-        red_green_display_ms=marks.get("R-G", {}).get("ms"),
+        red_green_display_ms=precise_ms(marks.get("R-G", {})),
         intervals=marks,
         values=values,
         channels=channels,

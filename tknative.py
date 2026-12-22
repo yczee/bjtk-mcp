@@ -680,12 +680,9 @@ class Native:
             _require(updated[8].isdigit() and int(updated[8]) == num, "输入时长后回读不符 " + updated[8])
 
     def range_cursors(self, previous, pair):
-        _require(
-            previous.get("pins", {}).get("red")
-            and previous.get("cursor_shown")
-            and abs(previous.get("red_green_display_ms") or 0) > 0,
-            "请先显示并固定一对不同位置的游标",
-        )
+        from tkview import visible_gap
+
+        _require(previous.get("cursor_shown") and visible_gap(previous), "请先显示并固定一对不同位置的游标")
         _require(
             pair in ("RG", "RY", "YG") and (pair == "RG" or previous["pins"].get("yellow")),
             "选择 RG 或三游标的 RY、YG 区间",

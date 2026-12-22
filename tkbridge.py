@@ -323,6 +323,34 @@ def assess_data(report, interval, trace, r):
     )
 
 
+def display_candidates(ch, lines):
+    """Retain a slash-separated pair from a compressed view without inventing a single cursor value."""
+    digits = r"([+-]?[0-9]+(?:\.[0-9]+)?)"
+    rx = re.compile(
+        re.escape(ch["name"]) + r"\s+" + digits + r"(?:\s*/\s*" + digits + r")?" + re.escape(ch["unit"])
+    )
+    matches = [m for line in lines if (m := rx.fullmatch(line))]
+    if len(matches) != 1:
+        return []
+    out = []
+    for literal in matches[0].groups():
+        if literal is None:
+            continue
+        places = len(literal.partition(".")[2])
+        error = float(literal) - ch["value"]
+        out.append(
+            dict(
+                name=ch["name"],
+                number=ch["number"],
+                unit=ch["unit"],
+                display=literal,
+                display_minus_raw=round(error, 10),
+                within_display_rounding=abs(error) <= 0.5 * 10 ** (-places) + 1e-10,
+            )
+        )
+    return out
+
+
 def analysis_summary(view):
     """Keep the form text and separate blank row labels from populated analysis cells."""
     from tkactions import ANALYSIS_WINDOWS, NOTICES
@@ -473,6 +501,13 @@ class NativeJobs:
                 and event.get("record_id") == plan["record_id"],
                 "观察记录不连续，停止发送动作",
             )
+            # Preserve old on-disk evidence. Reinterpret only the explicit resolution field in memory.
+            snap = event.get("snapshot", {})
+            mark = snap.get("intervals", {}).get("R-G")
+            if mark is not None:
+                from tkview import precise_ms
+
+                snap["red_green_display_ms"] = precise_ms(mark)
             yield event
 
     @staticmethod
@@ -508,33 +543,31 @@ class NativeJobs:
                 readback = view if color == "green" else view.get("pins", {}).get(color, {})
                 actual = readback.get("elapsed_ms")
                 numbers = []
+                pairs = []
                 for ch in raw["values"]:
-                    rx = re.compile(
-                        re.escape(ch["name"]) + r"\s+(-?[0-9]+(?:\.[0-9]+)?)" + re.escape(ch["unit"])
-                    )
-                    values = [m[1] for s in readback.get("values", []) if (m := rx.fullmatch(s))]
-                    if len(values) != 1:
-                        continue
-                    literal = values[0]
-                    v = float(literal)
-                    places = len(literal.partition(".")[2])
-                    error = v - ch["value"]
-                    numbers.append(
-                        dict(
-                            name=ch["name"],
-                            number=ch["number"],
-                            unit=ch["unit"],
-                            display=literal,
-                            display_minus_raw=round(error, 10),
-                            within_display_rounding=abs(error) <= 0.5 * 10 ** (-places) + 1e-10,
+                    found = display_candidates(ch, readback.get("values", []))
+                    if len(found) == 1:
+                        numbers.append(found[0])
+                    if len(found) == 2:
+                        pairs.append(
+                            dict(
+                                number=ch["number"],
+                                name=ch["name"],
+                                unit=ch["unit"],
+                                candidates=found,
+                                matching_candidates=[
+                                    i + 1 for i, v in enumerate(found) if v["within_display_rounding"]
+                                ],
+                                note="同控缩略视图显示两个值，不能仅凭斜线中的一项判定游标所取数值。",
+                            )
                         )
-                    )
                 comparison[color] = dict(
                     requested_ms=req,
                     displayed_ms=actual,
                     display_minus_target_ms=actual - req if type(actual) is int else None,
                     exact_values=raw["values"],
                     screen_values=numbers,
+                    paired_display_values=pairs,
                 )
         return comparison
 
@@ -585,6 +618,7 @@ class NativeJobs:
         compared = self.compare({"raw_targets": exact}, r, view)
         for color, q in compared.items():
             colors[color]["screen_values"] = q["screen_values"]
+            colors[color]["paired_display_values"] = q["paired_display_values"]
             colors[color]["all_values_within_rounding"] = (
                 all(z["within_display_rounding"] for z in q["screen_values"])
                 if len(q["screen_values"]) == len(q["exact_values"])
@@ -609,6 +643,8 @@ class NativeJobs:
             green_minus_red_clock_ms=clock_delta,
             displayed_delta_ms=view.get("red_green_display_ms"),
             displayed_interval_matches=delta_match,
+            displayed_interval=view.get("intervals", {}).get("R-G")
+            or view.get("displayed_intervals", {}).get("red_green"),
             record_sha256=r.sha256,
             notes="历史观察。固定值取自当时按回车的窗口，绿色取自本次状态栏。时钟与样点对齐不保证画面没有插值。隐藏游标后状态栏可能保留旧时间，请对照波形图。",
         )
@@ -843,11 +879,20 @@ class NativeJobs:
             check.update(
                 target_interval_ms=target,
                 clocks_match=all(v["display_minus_target_ms"] == 0 for v in comparison.values()),
-                interval_match=interval == target,
-                displayed_values_match_raw_rounding=all(
-                    len(v["screen_values"]) == len(v["exact_values"])
-                    and all(item["within_display_rounding"] for item in v["screen_values"])
-                    for v in comparison.values()
+                interval_match=interval == target if interval is not None else None,
+                displayed_interval=snap.get("intervals", {}).get("R-G")
+                or snap.get("displayed_intervals", {}).get("red_green"),
+                paired_display_values={
+                    c: v["paired_display_values"] for c, v in comparison.items() if v["paired_display_values"]
+                },
+                displayed_values_match_raw_rounding=(
+                    all(
+                        item["within_display_rounding"]
+                        for v in comparison.values()
+                        for item in v["screen_values"]
+                    )
+                    if all(len(v["screen_values"]) == len(v["exact_values"]) for v in comparison.values())
+                    else None
                 ),
             )
         if bmp:

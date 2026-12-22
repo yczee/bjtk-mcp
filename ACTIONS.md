@@ -48,6 +48,10 @@ print(control.finish)
 
 ### 返回值的读法
 
+原厂状态栏可能只显示分和秒。自 2.0.1 起，分辨率粗于 1 ms 时，`displayed_delta_ms` 与 `displayed_interval_matches` 保持空值，`displayed_interval` 中保留原文字、显示量和分辨率。两个游标的时刻差单独放在 `green_minus_red_clock_ms`，不能把取整后的秒数当作精确毫秒数。
+
+缩略视图会把两个数用斜线并列显示。此时 `paired_display_values` 分开保存两项与原始样点的对照，`matching_candidates` 从 1 开始编号。若无法确认唯一的界面读数，`displayed_values_match_raw_rounding` 保持空值。请另看原厂图下方的游标附表。
+
 - `ready` 说明流程是否完成，`finish.closed` 说明是否确认进程结束。正常退出后可检查 `finish.exit_code` 和 `finish.inspected`。若选择 `keep_open`，需要自己调用关闭工具。
 - 查看 `cursor_readback` 和 `target_check_at_save`。窗口显示值可能经过取整、插值或量纲换算，`exact_values` 保留录波样点。目标在记录起点、终点或过密时，可能无法在当前视图准确定位。
 - `verified_native_export` 只涉及原厂保存与文件核验。表格行数、时间列和逐样点对照以 `data_check` 为准。只要精确核对失败，优先用 `tk_export` 重新从原始样点生成，并保留来源说明。
